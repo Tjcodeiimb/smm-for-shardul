@@ -43,7 +43,7 @@ let schemaReady: Promise<void> | null = null;
 // database already carries this version skip all DDL, so a cold start costs
 // one SELECT instead of dozens of ALTER TABLEs (which take table locks and,
 // run by many serverless instances at once, block each other).
-const SCHEMA_VERSION = "v2.4";
+const SCHEMA_VERSION = "v2.5";
 const MIGRATION_LOCK = 4207114; // pg_advisory_xact_lock key: one migrator at a time
 
 type Db = typeof sql;
@@ -81,6 +81,7 @@ async function runMigrations() {
     if (row?.value === SCHEMA_VERSION) return;
     await initSchema(tx);
     await migrateV2(tx);
+    await lockPublicApi(tx);
     await tx`INSERT INTO app_meta (key, value) VALUES ('schema_version', ${SCHEMA_VERSION})
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
   });
@@ -368,6 +369,23 @@ async function initSchema(db: Db) {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS playbook_cards_user_idx ON playbook_cards (user_id);
+  `.simple();
+}
+
+// The app reaches Postgres directly as the table owner, which bypasses
+// row-level security. Supabase's REST API, though, serves every table in
+// `public` to anyone holding the publishable/anon key. Turning RLS on with no
+// policies shuts that door without affecting the app. Runs on every schema
+// version bump, so tables added later are covered too.
+async function lockPublicApi(db: Db) {
+  await db`
+    DO $$
+    DECLARE t record;
+    BEGIN
+      FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND NOT rowsecurity LOOP
+        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.tablename);
+      END LOOP;
+    END $$;
   `.simple();
 }
 
