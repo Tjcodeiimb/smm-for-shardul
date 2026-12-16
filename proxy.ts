@@ -5,7 +5,11 @@ import { verifySessionToken, SESSION_COOKIE } from "@/lib/auth";
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  if (pathname === "/" || pathname === "/login" || pathname === "/signup" || pathname === "/forgot-password") {
+  if (
+    pathname === "/" || pathname === "/login" || pathname === "/signup" || pathname === "/forgot-password" ||
+    // Vercel Cron's keepalive ping: checks its own CRON_SECRET bearer token.
+    pathname === "/api/keepalive"
+  ) {
     return NextResponse.next();
   }
 
